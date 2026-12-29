@@ -41,6 +41,13 @@
  Optional. Skips validation of the "HDR2" magic bytes at the start of the file.
  Use this if the file header is non-standard but the file is otherwise valid.
 
+.PARAMETER Encoding
+ Optional. The character encoding used for the decoded text files, UTF8 (default) or Latin1.
+ If the settings are not valid UTF-8, the script falls back to Latin1 (one byte per character)
+ and warns about it. Pass the same value to Encode-AsusRouterConfig.ps1 when re-encoding.
+
+ In the decoded text file, carriage returns, line feeds and backslashes (when followed by r, n or another backslash)
+ that are part of a setting's value are written as \r, \n and \\ so that each setting stays on a single line.
 
 #>
 
@@ -51,16 +58,18 @@ param (
     [Parameter(Position=1)]
     [string]$OutputDirectory,
     [Parameter(Position=2)]
-    [switch]$SkipHeaderCheck
+    [switch]$SkipHeaderCheck,
+    [ValidateSet("UTF8", "Latin1")]
+    [string]$Encoding = "UTF8"
 )
 
-if (-not (Test-Path $File)) {
+if (-not (Test-Path -LiteralPath $File)) {
     throw " Provide the ASUS router config file name."
 }
 # Resolve file path in case of relative path
-$File = Get-Item -Path $File | Select-Object -ExpandProperty FullName -ErrorAction Stop
+$File = Get-Item -LiteralPath $File | Select-Object -ExpandProperty FullName -ErrorAction Stop
 
-$Size = (Get-Item $File).length
+$Size = (Get-Item -LiteralPath $File).length
 
 if ($Size -lt 10) {
     throw " File size is too small."
@@ -80,8 +89,7 @@ if ((($FileData[0] -ne 0x48) -or ($FileData[1] -ne 0x44) -or ($FileData[2] -ne 0
     $DataLength = [int]$FileData[4] + ([int]$FileData[5] * 256) + ([int]$FileData[6] * 65536)
 
     if ($DataLength -ne ($Size - 8)) {
-        Write-Host " Data length check failed."
-        exit
+        throw " Data length check failed."
     } else {
         Write-Verbose " Configuration file appears to be valid."
     }
@@ -89,7 +97,7 @@ if ((($FileData[0] -ne 0x48) -or ($FileData[1] -ne 0x44) -or ($FileData[2] -ne 0
 
 # Determine output directory
 if ($OutputDirectory) {
-    if (-not (Test-Path $OutputDirectory)) {
+    if (-not (Test-Path -LiteralPath $OutputDirectory)) {
         $splatNewDir = @{
             ItemType = "Directory"
             Path     = $OutputDirectory
@@ -97,71 +105,85 @@ if ($OutputDirectory) {
         }
         New-Item @splatNewDir | Out-Null
     }
-    $FilePath = (Get-Item -Path $OutputDirectory).FullName
+    $FilePath = (Get-Item -LiteralPath $OutputDirectory).FullName
 } else {
     $FilePath = [System.IO.Path]::GetDirectoryName($File)
 }
 
 $Rand = $FileData[7]
 $i = 8
-$DecodedBytes = New-Object System.Collections.Generic.List[byte]
+$Entries = [System.Collections.Generic.List[byte[]]]::new()
+$CurrentEntry = [System.Collections.Generic.List[byte]]::new()
 
 Write-Verbose " Decoding configuration file..."
 while ($i -lt $Size) {
     $CurrentByte = $FileData[$i]
-    if ($CurrentByte -gt 252) {
-        if ($i -gt 8 -and $FileData[$i - 1] -ne 0x00) {
-            $DecodedBytes.Add(0x00)
+    $B = 0
+    if ($CurrentByte -le 252) {
+        # Same single-byte wraparound arithmetic the router firmware uses
+        $B = (0xFF + $Rand - $CurrentByte) -band 0xFF
+    }
+    if ($B -eq 0) {
+        # Bytes > 252 (and anything decoding to 0x00) terminate a setting.
+        # Consecutive terminators, including the trailing padding, collapse into one.
+        if ($CurrentEntry.Count -gt 0) {
+            $Entries.Add($CurrentEntry.ToArray())
+            $CurrentEntry.Clear()
         }
     } else {
-        # $B is always >= 3 (0xFF + 0 - 252); upper clamp handles Rand > CurrentByte overflow
-        $B = 0xFF + $Rand - $CurrentByte
-        if ($B -gt 255) {
-            $B = 255
-        }
-        $DecodedBytes.Add([byte]$B)
+        $CurrentEntry.Add([byte]$B)
     }
     $i++
 }
+if ($CurrentEntry.Count -gt 0) {
+    $Entries.Add($CurrentEntry.ToArray())
+}
 
-# Convert decoded bytes to a string and replace the null character with a new line
-$DecodedString = -join ($DecodedBytes | ForEach-Object { if ($_ -eq 0) { "`n" } else { [char]$_ } })
+# Convert each setting to a string, UTF-8 unless the settings are not valid UTF-8
+$Latin1Encoding = [System.Text.Encoding]::GetEncoding("iso-8859-1")
+$TextEncoding = [System.Text.UTF8Encoding]::new($false, $true)
+if ($Encoding -eq "Latin1") {
+    $TextEncoding = $Latin1Encoding
+}
+try {
+    $Settings = @($Entries | ForEach-Object { $TextEncoding.GetString($_) })
+} catch {
+    Write-Warning " The settings are not valid UTF-8, decoding them as Latin1. Use -Encoding Latin1 with Encode-AsusRouterConfig.ps1 when re-encoding."
+    $TextEncoding = $Latin1Encoding
+    $Settings = @($Entries | ForEach-Object { $TextEncoding.GetString($_) })
+}
 
-# Write the decoded string to the output file
+# Keep each setting on a single line by escaping CR, LF, and any backslash that would be mistaken for an escape sequence
+$DecodedLines = @($Settings | ForEach-Object {
+        [regex]::Replace($_, "\\(?=[rn\\\r\n])", "\\").Replace("`r", "\r").Replace("`n", "\n")
+    })
+
+# Write the decoded settings to the output file
 $FileNameNoExt = [System.IO.Path]::GetFileNameWithoutExtension($File)
 $DestName = $FileNameNoExt + "_Decoded.txt"
 $OutputFile = Join-Path -Path $FilePath -ChildPath $DestName
-$splatOutDecoded = @{
-    FilePath = $OutputFile
-    Encoding = "ascii"
-    Force    = $Force.IsPresent
-}
-$DecodedString | Out-File @splatOutDecoded
+$DecodedString = ($DecodedLines -join [System.Environment]::NewLine) + [System.Environment]::NewLine
+[System.IO.File]::WriteAllText($OutputFile, $DecodedString, $TextEncoding)
 Write-Host " ->Decoded configuration file has been saved to:"
 Write-Host "   $OutputFile" -ForegroundColor Green
 # Export dhcp_staticlist
-$DHCPMatch = Select-String -Path $OutputFile -Pattern "dhcp_staticlist=.+"
+$DHCPMatch = $DecodedLines | Where-Object { $_ -match "^dhcp_staticlist=.+" } | Select-Object -First 1
 if ($DHCPMatch) {
     Write-Host " Found DHCP client list"
-    $DHCPInfo = $DHCPMatch.Line -replace "dhcp_staticlist=", ""
+    $DHCPInfo = $DHCPMatch -replace "dhcp_staticlist=", ""
     $Header = "        MAC       |      IP       |   HostName "
     $DHCPInfo = $DHCPInfo -replace "<", "`n" -replace ">>", " | " -replace ">", " | "
     $DHCPInfo = "$Header$DHCPInfo"
     $DestName = $FileNameNoExt + "_DHCP.txt"
     $DHCPFile = Join-Path -Path $FilePath -ChildPath $DestName
-    $splatOutDHCP = @{
-        FilePath = $DHCPFile
-        Encoding = "ascii"
-    }
-    $DHCPInfo | Out-File @splatOutDHCP
+    [System.IO.File]::WriteAllText($DHCPFile, $DHCPInfo + [System.Environment]::NewLine, $TextEncoding)
     Write-Host " ->DHCP client list has been saved to:"
     Write-Host "   $DHCPFile" -ForegroundColor Green
 }
 # Retrieve admin username & password, and any configured SSID and password
 Write-Host " ->Attempting to identify:`n    HTTP (admin) username & password`n    PPPOE credentials`n    SSIDs (Wi-Fi names)`n    WPA PSKs (Wi-Fi passwords)"
 
-$CredMatches = Select-String -Path $OutputFile -Pattern "_wpa_psk=.+|wl.*_ssid=.+|http_passwd=.+|http_username=.+|pppoe_passwd=.+|pppoe_username=.+"
-$CredLines = $CredMatches | Select-Object -ExpandProperty Line
+$CredLines = $DecodedLines | Where-Object { $_ -match "_wpa_psk=.+|wl.*_ssid=.+|http_passwd=.+|http_username=.+|pppoe_passwd=.+|pppoe_username=.+" }
 
 # For WiFi entries, only include SSID/WPA PSK pairs - skip orphaned SSIDs or PSKs
 $WifiSSIDLines  = $CredLines | Where-Object { $_ -match "^wl[^_]+_ssid=" }
@@ -178,7 +200,9 @@ $PairedWifiLines = foreach ($SSIDLine in $WifiSSIDLines) {
         }
     }
 }
-$CredLines = @($OtherCredLines) + @($PairedWifiLines)
+$CredLines = @(@($OtherCredLines) + @($PairedWifiLines) | Where-Object { $_ })
+# Show passwords as they are on the router, not with the \\ escaping used in the decoded text file
+$CredLines = @($CredLines | ForEach-Object { $_ -replace "\\\\", "\" })
 
 Write-Host $("=" * 60) -ForegroundColor Green
 $CredLines
@@ -186,11 +210,8 @@ Write-Host $("=" * 60) -ForegroundColor Green
 if ($CredLines) {
     $DestName = $FileNameNoExt + "_Credentials.txt"
     $CredFile = Join-Path -Path $FilePath -ChildPath $DestName
-    $splatOutCred = @{
-        FilePath = $CredFile
-        Encoding = "ascii"
-    }
-    $CredLines | Out-File @splatOutCred
+    $CredString = ($CredLines -join [System.Environment]::NewLine) + [System.Environment]::NewLine
+    [System.IO.File]::WriteAllText($CredFile, $CredString, $TextEncoding)
     Write-Host " ->Credentials have been saved to:"
     Write-Host "   $CredFile" -ForegroundColor Green
 }
