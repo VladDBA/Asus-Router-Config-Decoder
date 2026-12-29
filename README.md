@@ -21,15 +21,15 @@ Works with PowerShell version 5.1 and above.
 ## Usage examples
 
 ```powershell
-PS>.\Decode-AsusRouterConfig.ps1 '.\Settings_RT-XXXXX.CFG'
+.\Decode-AsusRouterConfig.ps1 '.\Settings_RT-XXXXX.CFG'
 ```
 
 ```powershell
-PS>.\Decode-AsusRouterConfig.ps1 'C:\Path\To\File\Settings_RT-XXXXX.CFG'
+.\Decode-AsusRouterConfig.ps1 'C:\Path\To\File\Settings_RT-XXXXX.CFG'
 ```
 
 ```powershell
-PS>.\Decode-AsusRouterConfig.ps1 '.\Settings_RT-AX86U Pro.CFG' -OutputDirectory 'C:\Decoded'
+.\Decode-AsusRouterConfig.ps1 '.\Settings_RT-AX86U Pro.CFG' -OutputDirectory 'C:\Decoded'
 ```
 
 ## Editing and restoring a configuration
@@ -37,7 +37,7 @@ PS>.\Decode-AsusRouterConfig.ps1 '.\Settings_RT-AX86U Pro.CFG' -OutputDirectory 
 `Encode-AsusRouterConfig.ps1` turns an edited `_Decoded.txt` file back into a `.cfg` file (saved as `[FileName]_new.cfg`) that can be restored to the router.
 
 ```powershell
-PS>.\Encode-AsusRouterConfig.ps1 '.\Settings_RT-AX86U Pro.CFG' '.\Settings_RT-AX86U Pro_Decoded.txt'
+.\Encode-AsusRouterConfig.ps1 '.\Settings_RT-AX86U Pro.CFG' '.\Settings_RT-AX86U Pro_Decoded.txt'
 ```
 
 Notes about the decoded text file:
