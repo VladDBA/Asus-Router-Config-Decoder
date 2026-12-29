@@ -51,7 +51,10 @@ Notes about the decoded text file:
 - Asus RT-BE88U
 - Asus RT-AX86U Pro
 - Asus RT-AC86U
-- Asus AX58U
+- Asus RT-AX58U
+- Asus RT-AX55
+- Asus BD4
+- Asus AX-11000
 
 ## Example screenshot
 
