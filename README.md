@@ -29,8 +29,22 @@ PS>.\Decode-AsusRouterConfig.ps1 'C:\Path\To\File\Settings_RT-XXXXX.CFG'
 ```
 
 ```powershell
- PS>.\Decode-AsusRouterConfig.ps1 '.\Settings_RT-AX86U Pro.CFG' -OutputDirectory 'C:\Decoded'
+PS>.\Decode-AsusRouterConfig.ps1 '.\Settings_RT-AX86U Pro.CFG' -OutputDirectory 'C:\Decoded'
 ```
+
+## Editing and restoring a configuration
+
+`Encode-AsusRouterConfig.ps1` turns an edited `_Decoded.txt` file back into a `.cfg` file (saved as `[FileName]_new.cfg`) that can be restored to the router.
+
+```powershell
+PS>.\Encode-AsusRouterConfig.ps1 '.\Settings_RT-AX86U Pro.CFG' '.\Settings_RT-AX86U Pro_Decoded.txt'
+```
+
+Notes about the decoded text file:
+
+- It is saved as UTF-8 (without BOM). If the settings aren't valid UTF-8, the decoder falls back to Latin1 and warns you, in which case pass `-Encoding Latin1` to the encoder.
+- Each setting is on its own line. Carriage returns, line feeds, and backslashes (when followed by `r`, `n`, or another backslash) inside a value are written as `\r`, `\n`, and `\\`, and are turned back by the encoder.
+- Blank lines are ignored, and the encoder pads the output the same way the router firmware does.
 
 ## Tested with configuration files from
 
